@@ -159,9 +159,18 @@ export const StepCalendarPanel: React.FC<StepCalendarPanelProps> = ({
                 マークを外す
               </button>
             )}
-            <button type="button" className="primary-sm-btn" onClick={saveDayMark}>
-              この日に設定
-            </button>
+            <div className="day-editor-actions-right">
+              <button
+                type="button"
+                className="secondary-sm-btn"
+                onClick={() => setSelectedDay(null)}
+              >
+                キャンセル
+              </button>
+              <button type="button" className="primary-sm-btn" onClick={saveDayMark}>
+                この日に設定
+              </button>
+            </div>
           </div>
         </div>
       </section>
