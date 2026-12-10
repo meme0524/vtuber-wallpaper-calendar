@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Clock, Maximize2, Minimize2, RotateCcw, Smartphone, ZoomIn, ZoomOut } from 'lucide-react';
+import { Clock, RotateCcw, Smartphone, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   ASPECT_RATIOS,
   type AspectRatioId,
@@ -20,8 +20,7 @@ interface PreviewCanvasProps {
   onFitCover: () => void;
   onFitContain: () => void;
   onFitPortraitTop: () => void;
-  mobileExpanded: boolean;
-  onToggleMobileExpand: () => void;
+  onTapStage?: () => void;
 }
 
 interface Point {
@@ -66,19 +65,20 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onFitCover,
   onFitContain,
   onFitPortraitTop,
-  mobileExpanded,
-  onToggleMobileExpand,
+  onTapStage,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [fontTick, setFontTick] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Keep latest transform & callback in refs so native non-passive touch listeners stay fresh
+  // Keep latest transform & callbacks in refs so native non-passive touch listeners stay fresh
   const transformRef = useRef<ImageTransform>(state.transform);
   transformRef.current = state.transform;
   const onChangeTransformRef = useRef(onChangeTransform);
   onChangeTransformRef.current = onChangeTransform;
+  const onTapStageRef = useRef(onTapStage);
+  onTapStageRef.current = onTapStage;
 
   // Mouse drag state (desktop)
   const mouseStartRef = useRef<{
@@ -131,6 +131,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       center: Point;
       dist: number;
       touchCount: number;
+      moved: boolean;
+      wasMultiTouch: boolean;
     } | null = null;
 
     const getRefRect = () => {
@@ -146,11 +148,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       e.preventDefault();
       const metrics = getTouchMetrics(e.touches);
       if (!metrics) return;
+      const multi = e.touches.length >= 2 || Boolean(touchStart?.wasMultiTouch);
       touchStart = {
         transform: { ...transformRef.current },
         center: metrics.center,
         dist: metrics.dist,
         touchCount: e.touches.length,
+        moved: Boolean(touchStart?.moved),
+        wasMultiTouch: multi,
       };
       setIsDragging(true);
     };
@@ -161,15 +166,24 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       const metrics = getTouchMetrics(e.touches);
       if (!metrics) return;
 
-      // Re-anchor smoothly if finger count changed (1 -> 2 or 2 -> 1)
       if (e.touches.length !== touchStart.touchCount) {
         touchStart = {
           transform: { ...transformRef.current },
           center: metrics.center,
           dist: metrics.dist,
           touchCount: e.touches.length,
+          moved: true,
+          wasMultiTouch: true,
         };
         return;
+      }
+
+      const movePx = Math.hypot(
+        metrics.center.x - touchStart.center.x,
+        metrics.center.y - touchStart.center.y
+      );
+      if (movePx > 8 || e.touches.length >= 2) {
+        touchStart.moved = true;
       }
 
       const rect = getRefRect();
@@ -193,6 +207,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
     const handleTouchEnd = (e: TouchEvent) => {
       if (e.touches.length === 0) {
+        if (touchStart && !touchStart.moved && !touchStart.wasMultiTouch) {
+          onTapStageRef.current?.();
+        }
         touchStart = null;
         setIsDragging(false);
       } else {
@@ -203,6 +220,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             center: metrics.center,
             dist: metrics.dist,
             touchCount: e.touches.length,
+            moved: true,
+            wasMultiTouch: true,
           };
         }
       }
@@ -248,6 +267,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    let moved = false;
     mouseStartRef.current = {
       transform: { ...state.transform },
       startPoint: { x: e.clientX, y: e.clientY },
@@ -256,6 +276,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
     const handleMove = (ev: MouseEvent) => {
       if (!mouseStartRef.current) return;
+      if (
+        Math.hypot(
+          ev.clientX - mouseStartRef.current.startPoint.x,
+          ev.clientY - mouseStartRef.current.startPoint.y
+        ) > 6
+      ) {
+        moved = true;
+      }
       const c = canvasRef.current;
       const rect = c?.getBoundingClientRect();
       const w = Math.max(120, rect?.width ?? 240);
@@ -270,6 +298,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     };
 
     const handleUp = () => {
+      if (!moved) {
+        onTapStageRef.current?.();
+      }
       mouseStartRef.current = null;
       setIsDragging(false);
       window.removeEventListener('mousemove', handleMove);
@@ -281,7 +312,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   };
 
   return (
-    <div className={`preview-shell ${mobileExpanded ? 'is-expanded' : ''}`}>
+    <div className="preview-shell">
       <div className="preview-toolbar">
         <button
           type="button"
@@ -306,16 +337,6 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             </button>
           ))}
         </div>
-
-        <button
-          type="button"
-          className="tool-pill mobile-expand-btn"
-          onClick={onToggleMobileExpand}
-          aria-label={mobileExpanded ? 'プレビューを標準サイズに戻す' : 'プレビューを大きく見る'}
-        >
-          {mobileExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          <span>{mobileExpanded ? '戻す' : '大きく見る'}</span>
-        </button>
       </div>
 
       <div

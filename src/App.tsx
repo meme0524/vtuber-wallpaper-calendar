@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays,
+  ChevronDown,
   Download,
   Image as ImageIcon,
   Loader2,
@@ -58,6 +59,13 @@ import { SaveSheetModal } from './components/SaveSheetModal';
 
 type MobileTabId = 'image' | 'calendar' | 'design' | 'logo';
 
+const MOBILE_TABS: Array<{ id: MobileTabId; label: string; title: string }> = [
+  { id: 'image', label: '画像', title: '① イラスト ＆ 背景' },
+  { id: 'calendar', label: '予定', title: '② 年月 ＆ 記念日マーク' },
+  { id: 'design', label: '見た目', title: '③ テンプレート・フォント・色味' },
+  { id: 'logo', label: 'ロゴ', title: '④ ロゴ ＆ クレジット' },
+];
+
 function getInitialMarks(year: number, month: number): MonthlyMarksMap {
   const existingRaw = (() => {
     try {
@@ -114,8 +122,8 @@ export const App: React.FC = () => {
   ]);
 
   const [showLockClock, setShowLockClock] = useState(true);
-  const [mobileTab, setMobileTab] = useState<MobileTabId>('image');
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [activeMobileDrawer, setActiveMobileDrawer] = useState<MobileTabId | null>(null);
+  const sheetSwipeStartYRef = useRef<number | null>(null);
 
   const [isExporting, setIsExporting] = useState(false);
   const [exportModal, setExportModal] = useState<ExportResult | null>(null);
@@ -419,9 +427,9 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      <main className="studio-layout">
-        {/* Left / Mobile-Top Preview Stage */}
-        <aside className={`preview-column ${mobileExpanded ? 'is-expanded' : ''}`}>
+      <main className={`studio-layout ${activeMobileDrawer ? 'has-mobile-drawer' : ''}`}>
+        {/* Left / Mobile Full-Screen Preview Stage */}
+        <aside className="preview-column">
           <PreviewCanvas
             state={wallpaperState}
             assets={assets}
@@ -445,8 +453,11 @@ export const App: React.FC = () => {
               );
             }}
             onFitPortraitTop={() => setTransform(computePortraitTopTransform())}
-            mobileExpanded={mobileExpanded}
-            onToggleMobileExpand={() => setMobileExpanded((v) => !v)}
+            onTapStage={() => {
+              if (activeMobileDrawer !== null) {
+                setActiveMobileDrawer(null);
+              }
+            }}
           />
 
           <div className="stage-export-bar">
@@ -466,104 +477,139 @@ export const App: React.FC = () => {
           </div>
         </aside>
 
-        {/* Mobile Tab Switcher */}
-        <nav className="mobile-step-tabs" aria-label="編集ステップ切替">
-          {(
-            [
-              { id: 'image', label: '① 画像', icon: <ImageIcon size={15} /> },
-              { id: 'calendar', label: '② 予定', icon: <CalendarDays size={15} /> },
-              { id: 'design', label: '③ 見た目', icon: <Palette size={15} /> },
-              { id: 'logo', label: '④ ロゴ', icon: <Tag size={15} /> },
-            ] as Array<{ id: MobileTabId; label: string; icon: React.ReactNode }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`mobile-tab-btn ${mobileTab === tab.id ? 'is-active' : ''}`}
-              onClick={() => {
-                setMobileTab(tab.id);
-                if (mobileExpanded) setMobileExpanded(false);
-              }}
-            >
-              {tab.icon}
-              <span>{tab.label}</span>
-            </button>
-          ))}
-        </nav>
-
-        {/* Right Inspector Column */}
-        <div className="inspector-column">
-          <div className={`step-slot ${mobileTab === 'image' ? 'is-mobile-active' : ''}`}>
-            <StepImagePanel
-              artworkName={artworkName}
-              hasTransparency={hasTransparency}
-              backdropImageName={backdropImageName}
-              backdropPreviewUrl={backdropPreviewUrl}
-              gradientCandidates={gradientCandidates}
-              style={style}
-              onSelectArtworkFile={handleSelectArtworkFile}
-              onRestoreSampleArtwork={loadSampleArtwork}
-              onChangeBackdropMode={(backdropMode) =>
-                setStyle((prev) => ({ ...prev, backdropMode }))
+        {/* Right Inspector Column (Desktop) / Slide-Up Bottom Sheet Drawer (Mobile) */}
+        <div className={`inspector-drawer ${activeMobileDrawer ? 'is-open' : ''}`}>
+          <div
+            className="mobile-sheet-header"
+            onTouchStart={(e) => {
+              sheetSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startY = sheetSwipeStartYRef.current;
+              const endY = e.changedTouches[0]?.clientY ?? null;
+              sheetSwipeStartYRef.current = null;
+              if (startY !== null && endY !== null && endY - startY > 40) {
+                setActiveMobileDrawer(null);
               }
-              onSelectBackdropGradient={(backdropGradient) =>
-                setStyle((prev) => ({ ...prev, backdropGradient }))
-              }
-              onChangeBackdropSolid={(backdropSolidColor) =>
-                setStyle((prev) => ({ ...prev, backdropSolidColor }))
-              }
-              onChangeBackdropBlur={(backdropBlur) =>
-                setStyle((prev) => ({ ...prev, backdropBlur }))
-              }
-              onSelectBackdropFile={handleSelectBackdropFile}
-              onClearBackdropImage={handleClearBackdropImage}
-            />
+            }}
+          >
+            <div className="mobile-sheet-handle" aria-hidden="true" />
+            <div className="mobile-sheet-title-row">
+              <strong>
+                {MOBILE_TABS.find((t) => t.id === activeMobileDrawer)?.title ?? ''}
+              </strong>
+              <button
+                type="button"
+                className="mobile-sheet-close"
+                onClick={() => setActiveMobileDrawer(null)}
+              >
+                <ChevronDown size={15} />
+                <span>閉じる</span>
+              </button>
+            </div>
           </div>
 
-          <div className={`step-slot ${mobileTab === 'calendar' ? 'is-mobile-active' : ''}`}>
-            <StepCalendarPanel
-              year={year}
-              month={month}
-              style={style}
-              marks={currentMonthMarks}
-              onChangeYearMonth={(y, m) => {
-                setYear(y);
-                setMonth(m);
-              }}
-              onChangeWeekStart={(weekStart) => setStyle((prev) => ({ ...prev, weekStart }))}
-              onToggleHolidays={() =>
-                setStyle((prev) => ({ ...prev, showHolidays: !prev.showHolidays }))
-              }
-              onToggleLegend={() =>
-                setStyle((prev) => ({ ...prev, showLegend: !prev.showLegend }))
-              }
-              onSetMark={handleSetMark}
-            />
-          </div>
+          <div className="inspector-column">
+            <div className={`step-slot ${activeMobileDrawer === 'image' ? 'is-mobile-active' : ''}`}>
+              <StepImagePanel
+                artworkName={artworkName}
+                hasTransparency={hasTransparency}
+                backdropImageName={backdropImageName}
+                backdropPreviewUrl={backdropPreviewUrl}
+                gradientCandidates={gradientCandidates}
+                style={style}
+                onSelectArtworkFile={handleSelectArtworkFile}
+                onRestoreSampleArtwork={loadSampleArtwork}
+                onChangeBackdropMode={(backdropMode) =>
+                  setStyle((prev) => ({ ...prev, backdropMode }))
+                }
+                onSelectBackdropGradient={(backdropGradient) =>
+                  setStyle((prev) => ({ ...prev, backdropGradient }))
+                }
+                onChangeBackdropSolid={(backdropSolidColor) =>
+                  setStyle((prev) => ({ ...prev, backdropSolidColor }))
+                }
+                onChangeBackdropBlur={(backdropBlur) =>
+                  setStyle((prev) => ({ ...prev, backdropBlur }))
+                }
+                onSelectBackdropFile={handleSelectBackdropFile}
+                onClearBackdropImage={handleClearBackdropImage}
+              />
+            </div>
 
-          <div className={`step-slot ${mobileTab === 'design' ? 'is-mobile-active' : ''}`}>
-            <StepDesignPanel
-              style={style}
-              extractedSwatches={extractedSwatches}
-              onPatchStyle={(patch) => setStyle((prev) => ({ ...prev, ...patch }))}
-            />
-          </div>
+            <div className={`step-slot ${activeMobileDrawer === 'calendar' ? 'is-mobile-active' : ''}`}>
+              <StepCalendarPanel
+                year={year}
+                month={month}
+                style={style}
+                marks={currentMonthMarks}
+                onChangeYearMonth={(y, m) => {
+                  setYear(y);
+                  setMonth(m);
+                }}
+                onChangeWeekStart={(weekStart) => setStyle((prev) => ({ ...prev, weekStart }))}
+                onToggleHolidays={() =>
+                  setStyle((prev) => ({ ...prev, showHolidays: !prev.showHolidays }))
+                }
+                onToggleLegend={() =>
+                  setStyle((prev) => ({ ...prev, showLegend: !prev.showLegend }))
+                }
+                onSetMark={handleSetMark}
+              />
+            </div>
 
-          <div className={`step-slot ${mobileTab === 'logo' ? 'is-mobile-active' : ''}`}>
-            <StepLogoPanel
-              profile={profile}
-              namePlacement={style.namePlacement}
-              storageWarning={storageWarning}
-              onPatchProfile={(patch) => setProfile((prev) => ({ ...prev, ...patch }))}
-              onChangeNamePlacement={(namePlacement) =>
-                setStyle((prev) => ({ ...prev, namePlacement }))
-              }
-              onUploadLogoFile={handleUploadLogoFile}
-              onRemoveLogo={() => setProfile((prev) => ({ ...prev, logoDataUrl: null }))}
-              onResetAll={handleResetAll}
-            />
+            <div className={`step-slot ${activeMobileDrawer === 'design' ? 'is-mobile-active' : ''}`}>
+              <StepDesignPanel
+                style={style}
+                extractedSwatches={extractedSwatches}
+                onPatchStyle={(patch) => setStyle((prev) => ({ ...prev, ...patch }))}
+              />
+            </div>
+
+            <div className={`step-slot ${activeMobileDrawer === 'logo' ? 'is-mobile-active' : ''}`}>
+              <StepLogoPanel
+                profile={profile}
+                namePlacement={style.namePlacement}
+                storageWarning={storageWarning}
+                onPatchProfile={(patch) => setProfile((prev) => ({ ...prev, ...patch }))}
+                onChangeNamePlacement={(namePlacement) =>
+                  setStyle((prev) => ({ ...prev, namePlacement }))
+                }
+                onUploadLogoFile={handleUploadLogoFile}
+                onRemoveLogo={() => setProfile((prev) => ({ ...prev, logoDataUrl: null }))}
+                onResetAll={handleResetAll}
+              />
+            </div>
           </div>
         </div>
+
+        {/* Mobile Fixed Bottom 4-Icon Dock */}
+        <nav className="mobile-bottom-dock" aria-label="編集メニュー">
+          {(
+            [
+              { id: 'image', label: '① 画像', icon: <ImageIcon size={18} /> },
+              { id: 'calendar', label: '② 予定', icon: <CalendarDays size={18} /> },
+              { id: 'design', label: '③ 見た目', icon: <Palette size={18} /> },
+              { id: 'logo', label: '④ ロゴ', icon: <Tag size={18} /> },
+            ] as Array<{ id: MobileTabId; label: string; icon: React.ReactNode }>
+          ).map((tab) => {
+            const isActive = activeMobileDrawer === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                className={`mobile-dock-btn ${isActive ? 'is-active' : ''}`}
+                aria-expanded={isActive}
+                onClick={() =>
+                  setActiveMobileDrawer((prev) => (prev === tab.id ? null : tab.id))
+                }
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </main>
 
       {/* Mobile Fixed Save Bar removed in favor of compact top header save CTA for maximum editing height */}
