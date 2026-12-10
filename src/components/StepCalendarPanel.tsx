@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import { buildMonthGrid, getWeekdayHeaders } from '../lib/calendarMath';
 import {
   ICON_PRESETS,
@@ -81,6 +81,92 @@ export const StepCalendarPanel: React.FC<StepCalendarPanelProps> = ({
   };
 
   const sortedMarks = Object.values(marks).sort((a, b) => a.day - b.day);
+
+  // When a calendar day is tapped, focus ONLY on the mark-setting view for that day
+  if (selectedDay !== null) {
+    return (
+      <section className="panel-card" aria-labelledby="step-day-mark-heading">
+        <div className="day-editor day-editor-focused">
+          <div className="day-editor-head">
+            <button
+              type="button"
+              className="back-to-cal-btn"
+              onClick={() => setSelectedDay(null)}
+            >
+              <ArrowLeft size={14} />
+              <span>カレンダーに戻る</span>
+            </button>
+            <strong id="step-day-mark-heading">
+              {month}月{selectedDay}日のマーク設定
+            </strong>
+          </div>
+
+          <div className="icon-preset-grid">
+            {ICON_PRESETS.map((preset) => (
+              <button
+                key={preset.icon}
+                type="button"
+                className={`emoji-btn ${draftIcon === preset.icon ? 'is-active' : ''}`}
+                onClick={() => {
+                  setDraftIcon(preset.icon);
+                  if (!draftLabel) setDraftLabel(preset.name);
+                }}
+                title={preset.name}
+              >
+                <span>{preset.icon}</span>
+                <small>{preset.name}</small>
+              </button>
+            ))}
+          </div>
+
+          <div className="day-editor-inputs">
+            <label className="input-col emoji-col">
+              <span>推しマーク / 絵文字</span>
+              <input
+                type="text"
+                value={draftIcon}
+                maxLength={4}
+                placeholder="例: 🦊"
+                onChange={(e) => setDraftIcon(e.target.value)}
+              />
+            </label>
+            <label className="input-col label-col">
+              <span>短いメモ（任意）</span>
+              <input
+                type="text"
+                value={draftLabel}
+                maxLength={18}
+                placeholder="例: 誕生日 / 歌枠"
+                onChange={(e) => setDraftLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') saveDayMark();
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="day-editor-actions">
+            {marks[selectedDay] && (
+              <button
+                type="button"
+                className="danger-ghost-btn"
+                onClick={() => {
+                  onSetMark(selectedDay, null);
+                  setSelectedDay(null);
+                }}
+              >
+                <Trash2 size={14} />
+                マークを外す
+              </button>
+            )}
+            <button type="button" className="primary-sm-btn" onClick={saveDayMark}>
+              この日に設定
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="panel-card" aria-labelledby="step-calendar-heading">
@@ -200,87 +286,6 @@ export const StepCalendarPanel: React.FC<StepCalendarPanelProps> = ({
           })}
         </div>
       </div>
-
-      {/* Inline Editor for Selected Day */}
-      {selectedDay !== null && (
-        <div className="day-editor">
-          <div className="day-editor-head">
-            <strong>
-              {month}月{selectedDay}日のマーク設定
-            </strong>
-            <button
-              type="button"
-              className="text-action-btn"
-              onClick={() => setSelectedDay(null)}
-            >
-              閉じる
-            </button>
-          </div>
-
-          <div className="icon-preset-grid">
-            {ICON_PRESETS.map((preset) => (
-              <button
-                key={preset.icon}
-                type="button"
-                className={`emoji-btn ${draftIcon === preset.icon ? 'is-active' : ''}`}
-                onClick={() => {
-                  setDraftIcon(preset.icon);
-                  if (!draftLabel) setDraftLabel(preset.name);
-                }}
-                title={preset.name}
-              >
-                <span>{preset.icon}</span>
-                <small>{preset.name}</small>
-              </button>
-            ))}
-          </div>
-
-          <div className="day-editor-inputs">
-            <label className="input-col emoji-col">
-              <span>推しマーク / 絵文字</span>
-              <input
-                type="text"
-                value={draftIcon}
-                maxLength={4}
-                placeholder="例: 🦊"
-                onChange={(e) => setDraftIcon(e.target.value)}
-              />
-            </label>
-            <label className="input-col label-col">
-              <span>短いメモ（任意）</span>
-              <input
-                type="text"
-                value={draftLabel}
-                maxLength={18}
-                placeholder="例: 誕生日 / 歌枠"
-                onChange={(e) => setDraftLabel(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') saveDayMark();
-                }}
-              />
-            </label>
-          </div>
-
-          <div className="day-editor-actions">
-            {marks[selectedDay] && (
-              <button
-                type="button"
-                className="danger-ghost-btn"
-                onClick={() => {
-                  onSetMark(selectedDay, null);
-                  setSelectedDay(null);
-                }}
-              >
-                <Trash2 size={14} />
-                マークを外す
-              </button>
-            )}
-            <button type="button" className="primary-sm-btn" onClick={saveDayMark}>
-              この日に設定
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Active Marks Summary */}
       {sortedMarks.length > 0 && (
