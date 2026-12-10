@@ -24,7 +24,7 @@ interface PreviewCanvasProps {
   onToggleMobileExpand: () => void;
 }
 
-interface PointerPos {
+interface Point {
   x: number;
   y: number;
 }
@@ -37,6 +37,22 @@ function getPreviewClockStrings(): { clock: string; date: string } {
   return {
     clock: `${hh}:${mm}`,
     date: `${now.getMonth() + 1}月${now.getDate()}日 ${dows[now.getDay()]}`,
+  };
+}
+
+function getTouchMetrics(touches: TouchList): { center: Point; dist: number } | null {
+  if (touches.length === 0) return null;
+  if (touches.length === 1) {
+    return {
+      center: { x: touches[0].clientX, y: touches[0].clientY },
+      dist: 0,
+    };
+  }
+  const a = touches[0];
+  const b = touches[1];
+  return {
+    center: { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 },
+    dist: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
   };
 }
 
@@ -53,16 +69,21 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   mobileExpanded,
   onToggleMobileExpand,
 }) => {
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [fontTick, setFontTick] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Active pointers for 1-finger drag + 2-finger pinch zoom
-  const pointersRef = useRef<Map<number, PointerPos>>(new Map());
-  const gestureStartRef = useRef<{
+  // Keep latest transform & callback in refs so native non-passive touch listeners stay fresh
+  const transformRef = useRef<ImageTransform>(state.transform);
+  transformRef.current = state.transform;
+  const onChangeTransformRef = useRef(onChangeTransform);
+  onChangeTransformRef.current = onChangeTransform;
+
+  // Mouse drag state (desktop)
+  const mouseStartRef = useRef<{
     transform: ImageTransform;
-    startCenter: PointerPos;
-    startDist: number;
+    startPoint: Point;
   } | null>(null);
 
   const ratioMeta = ASPECT_RATIOS[state.style.aspectRatio];
@@ -99,83 +120,164 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     });
   }, [state, assets, showLockClock, ratioMeta.height, ratioMeta.width, fontTick]);
 
-  const getPointerMetrics = () => {
-    const pts = Array.from(pointersRef.current.values());
-    if (pts.length === 0) return null;
-    if (pts.length === 1) {
-      return { center: pts[0], dist: 0 };
-    }
-    const [a, b] = pts;
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    return {
-      center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-      dist: Math.hypot(dx, dy),
-    };
-  };
+  // Native non-passive touch + WebKit gesture listeners on the ENTIRE preview stage
+  // so 2-finger pinch zooms ONLY the artwork inside the phone frame without zooming the page!
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const metrics = getPointerMetrics();
-    if (metrics) {
-      gestureStartRef.current = {
-        transform: { ...state.transform },
-        startCenter: metrics.center,
-        startDist: metrics.dist,
+    let touchStart: {
+      transform: ImageTransform;
+      center: Point;
+      dist: number;
+      touchCount: number;
+    } | null = null;
+
+    const getRefRect = () => {
+      const c = canvasRef.current;
+      const rect = c ? c.getBoundingClientRect() : stageEl.getBoundingClientRect();
+      return {
+        width: Math.max(120, rect.width),
+        height: Math.max(200, rect.height),
+      };
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      e.preventDefault();
+      const metrics = getTouchMetrics(e.touches);
+      if (!metrics) return;
+      touchStart = {
+        transform: { ...transformRef.current },
+        center: metrics.center,
+        dist: metrics.dist,
+        touchCount: e.touches.length,
       };
       setIsDragging(true);
-    }
-  };
+    };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!pointersRef.current.has(e.pointerId) || !gestureStartRef.current) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const metrics = getPointerMetrics();
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!metrics || rect.width <= 0 || rect.height <= 0) return;
+    const handleTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+      if (!touchStart) return;
+      const metrics = getTouchMetrics(e.touches);
+      if (!metrics) return;
 
-    const start = gestureStartRef.current;
-    const dxNorm = (metrics.center.x - start.startCenter.x) / rect.width;
-    const dyNorm = (metrics.center.y - start.startCenter.y) / rect.height;
-
-    let nextScale = start.transform.scale;
-    if (start.startDist > 10 && metrics.dist > 10) {
-      nextScale = Math.max(0.35, Math.min(3.0, start.transform.scale * (metrics.dist / start.startDist)));
-    }
-
-    onChangeTransform({
-      offsetX: Math.max(-1, Math.min(1, start.transform.offsetX + dxNorm)),
-      offsetY: Math.max(-1, Math.min(1, start.transform.offsetY + dyNorm)),
-      scale: Number(nextScale.toFixed(3)),
-    });
-  };
-
-  const handlePointerUpOrCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    pointersRef.current.delete(e.pointerId);
-    if (pointersRef.current.size === 0) {
-      gestureStartRef.current = null;
-      setIsDragging(false);
-    } else {
-      const metrics = getPointerMetrics();
-      if (metrics) {
-        gestureStartRef.current = {
-          transform: { ...state.transform },
-          startCenter: metrics.center,
-          startDist: metrics.dist,
+      // Re-anchor smoothly if finger count changed (1 -> 2 or 2 -> 1)
+      if (e.touches.length !== touchStart.touchCount) {
+        touchStart = {
+          transform: { ...transformRef.current },
+          center: metrics.center,
+          dist: metrics.dist,
+          touchCount: e.touches.length,
         };
+        return;
       }
-    }
-  };
 
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.06 : 0.94;
-    const nextScale = Math.max(0.35, Math.min(3.0, state.transform.scale * factor));
-    onChangeTransform({
-      ...state.transform,
-      scale: Number(nextScale.toFixed(3)),
-    });
+      const rect = getRefRect();
+      const dxNorm = (metrics.center.x - touchStart.center.x) / rect.width;
+      const dyNorm = (metrics.center.y - touchStart.center.y) / rect.height;
+
+      let nextScale = touchStart.transform.scale;
+      if (e.touches.length >= 2 && touchStart.dist > 8 && metrics.dist > 8) {
+        nextScale = Math.max(
+          0.35,
+          Math.min(3.0, touchStart.transform.scale * (metrics.dist / touchStart.dist))
+        );
+      }
+
+      onChangeTransformRef.current({
+        offsetX: Math.max(-1, Math.min(1, touchStart.transform.offsetX + dxNorm)),
+        offsetY: Math.max(-1, Math.min(1, touchStart.transform.offsetY + dyNorm)),
+        scale: Number(nextScale.toFixed(3)),
+      });
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 0) {
+        touchStart = null;
+        setIsDragging(false);
+      } else {
+        const metrics = getTouchMetrics(e.touches);
+        if (metrics) {
+          touchStart = {
+            transform: { ...transformRef.current },
+            center: metrics.center,
+            dist: metrics.dist,
+            touchCount: e.touches.length,
+          };
+        }
+      }
+    };
+
+    // Prevent iOS Safari native page pinch-zoom gesture when pinching over the stage
+    const blockSafariGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    // Non-passive wheel listener for smooth desktop zoom without page scroll
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.06 : 0.94;
+      const curr = transformRef.current;
+      const nextScale = Math.max(0.35, Math.min(3.0, curr.scale * factor));
+      onChangeTransformRef.current({
+        ...curr,
+        scale: Number(nextScale.toFixed(3)),
+      });
+    };
+
+    stageEl.addEventListener('touchstart', handleTouchStart, { passive: false });
+    stageEl.addEventListener('touchmove', handleTouchMove, { passive: false });
+    stageEl.addEventListener('touchend', handleTouchEnd, { passive: false });
+    stageEl.addEventListener('touchcancel', handleTouchEnd, { passive: false });
+    stageEl.addEventListener('gesturestart', blockSafariGesture, { passive: false });
+    stageEl.addEventListener('gesturechange', blockSafariGesture, { passive: false });
+    stageEl.addEventListener('gestureend', blockSafariGesture, { passive: false });
+    stageEl.addEventListener('wheel', handleWheel, { passive: false });
+
+    return () => {
+      stageEl.removeEventListener('touchstart', handleTouchStart);
+      stageEl.removeEventListener('touchmove', handleTouchMove);
+      stageEl.removeEventListener('touchend', handleTouchEnd);
+      stageEl.removeEventListener('touchcancel', handleTouchEnd);
+      stageEl.removeEventListener('gesturestart', blockSafariGesture);
+      stageEl.removeEventListener('gesturechange', blockSafariGesture);
+      stageEl.removeEventListener('gestureend', blockSafariGesture);
+      stageEl.removeEventListener('wheel', handleWheel);
+    };
+  }, []);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    mouseStartRef.current = {
+      transform: { ...state.transform },
+      startPoint: { x: e.clientX, y: e.clientY },
+    };
+    setIsDragging(true);
+
+    const handleMove = (ev: MouseEvent) => {
+      if (!mouseStartRef.current) return;
+      const c = canvasRef.current;
+      const rect = c?.getBoundingClientRect();
+      const w = Math.max(120, rect?.width ?? 240);
+      const h = Math.max(200, rect?.height ?? 420);
+      const dxNorm = (ev.clientX - mouseStartRef.current.startPoint.x) / w;
+      const dyNorm = (ev.clientY - mouseStartRef.current.startPoint.y) / h;
+      onChangeTransformRef.current({
+        offsetX: Math.max(-1, Math.min(1, mouseStartRef.current.transform.offsetX + dxNorm)),
+        offsetY: Math.max(-1, Math.min(1, mouseStartRef.current.transform.offsetY + dyNorm)),
+        scale: mouseStartRef.current.transform.scale,
+      });
+    };
+
+    const handleUp = () => {
+      mouseStartRef.current = null;
+      setIsDragging(false);
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
   };
 
   return (
@@ -187,8 +289,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           onClick={onToggleLockClock}
           title="ロック画面の時計と被らないか確認します"
         >
-          <Clock size={14} />
-          <span>時計プレビュー</span>
+          <Clock size={13} />
+          <span>時計</span>
         </button>
 
         <div className="ratio-switch" role="group" aria-label="画面比率">
@@ -199,7 +301,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               className={`ratio-btn ${state.style.aspectRatio === r ? 'is-active' : ''}`}
               onClick={() => onChangeAspectRatio(r)}
             >
-              <Smartphone size={13} />
+              <Smartphone size={12} />
               <span>{r}</span>
             </button>
           ))}
@@ -209,26 +311,25 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           type="button"
           className="tool-pill mobile-expand-btn"
           onClick={onToggleMobileExpand}
-          aria-label={mobileExpanded ? 'プレビューを小さくする' : 'プレビューを大きく見る'}
+          aria-label={mobileExpanded ? 'プレビューを標準サイズに戻す' : 'プレビューを大きく見る'}
         >
-          {mobileExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-          <span>{mobileExpanded ? '縮小' : '拡大'}</span>
+          {mobileExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          <span>{mobileExpanded ? '戻す' : '大きく見る'}</span>
         </button>
       </div>
 
-      <div className="phone-stage-wrap">
+      <div
+        ref={stageRef}
+        className={`phone-stage-wrap ${isDragging ? 'is-dragging' : ''}`}
+        onMouseDown={handleMouseDown}
+      >
         <div className="phone-bezel" style={{ aspectRatio: aspectCSS }}>
           <div className="phone-notch" aria-hidden="true" />
-          <canvas
-            ref={canvasRef}
-            className={`preview-canvas ${isDragging ? 'is-dragging' : ''}`}
-            onPointerDown={handlePointerDown}
-            onPointerMove={handlePointerMove}
-            onPointerUp={handlePointerUpOrCancel}
-            onPointerCancel={handlePointerUpOrCancel}
-            onWheel={handleWheel}
-          />
+          <canvas ref={canvasRef} className="preview-canvas" />
         </div>
+        <span className="mobile-pinch-badge" aria-hidden="true">
+          {Math.round(state.transform.scale * 100)}%
+        </span>
       </div>
 
       <div className="preview-quick-controls">
@@ -288,7 +389,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             <span>顔上寄せ</span>
           </button>
         </div>
-        <p className="gesture-hint">プレビューをドラッグで移動・ピンチ／ホイールで拡大縮小</p>
+        <p className="gesture-hint">ドラッグで移動・2本指ピンチ／ホイールで拡大縮小</p>
       </div>
     </div>
   );

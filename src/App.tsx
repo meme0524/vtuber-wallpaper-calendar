@@ -409,12 +409,12 @@ export const App: React.FC = () => {
           </span>
           <button
             type="button"
-            className="primary-cta-btn desktop-export-btn"
+            className="primary-cta-btn header-export-btn"
             disabled={isExporting}
             onClick={handleExportPng}
           >
-            {isExporting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
-            <span>{isExporting ? '生成中…' : 'PNGを保存'}</span>
+            {isExporting ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
+            <span>{isExporting ? '生成中…' : 'PNG保存'}</span>
           </button>
         </div>
       </header>
@@ -566,18 +566,7 @@ export const App: React.FC = () => {
         </div>
       </main>
 
-      {/* Mobile Fixed Save Bar */}
-      <div className="mobile-bottom-save">
-        <button
-          type="button"
-          className="primary-cta-btn full-width"
-          disabled={isExporting}
-          onClick={handleExportPng}
-        >
-          {isExporting ? <Loader2 size={17} className="spin" /> : <Download size={17} />}
-          <span>{isExporting ? '高解像度PNGを生成中…' : 'PNGを保存（カメラロール対応）'}</span>
-        </button>
-      </div>
+      {/* Mobile Fixed Save Bar removed in favor of compact top header save CTA for maximum editing height */}
 
       <SaveSheetModal
         result={exportModal}
